@@ -3,7 +3,7 @@ import logging
 import os
 import sys
 
-logging.basicConfig(level=logging.WARNING, format='%(levelname)s: %(message)s')
+logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 
 class SequencerFSM:
     """
@@ -23,377 +23,245 @@ class SequencerFSM:
         with open(lut_ram_config_path, 'r') as f:
             self.lut_ram_config = yaml.safe_load(f)
 
-        self.fsm_name = self.fsm_config['fsm_name']
+        # State definitions
+        self.state_encoding_map = {state['name']: int(state['encoding']) for state in self.fsm_config['states']}
+        self.encoding_state_map = {int(state['encoding']): state['name'] for state in self.fsm_config['states']}
         self.state_width = self.fsm_config['state_encoding_width']
-        self.states_data = self.fsm_config['states']
 
-        self.state_encoding_map = {state['name']: state['encoding'] for state in self.states_data}
-        self.encoding_state_map = {encoding: name for name, encoding in self.state_encoding_map.items()}
-
-        if 'RST' not in self.state_encoding_map:
-            logging.error("'RST' state is not defined in fsm_config.yaml.")
-            sys.exit(1)
-        if 'IDLE' not in self.state_encoding_map:
-            logging.error("'IDLE' state is not defined in fsm_config.yaml.")
-            sys.exit(1)
-
+        # LUT RAM configuration
         self.param_fields = self.lut_ram_config['lut_ram_config']['param_fields']
-        self.lut_entries_raw = self.lut_ram_config['lut_entries']
-
+        self.lut_entries = {int(entry['address']): entry for entry in self.lut_ram_config['lut_entries']}
+        
+        # Internal registers
         self.current_state_reg = self.state_encoding_map['RST']
         self.lut_addr_reg = 0
-        self.sim_time = 0
-
+        self.next_addr_reg = 0
         self.active_repeat_count = 0
+        self.data_length_reg = 0
         self.data_length_timer = 0
-        self.exit_signal = False
-
-        self.internal_task_done = False
-        self.internal_adc_ready = False
-        self.internal_sensor_stable = False
-        self.internal_aed_detected = False
-
-        self.lut_ram = self._pack_lut_entries()
-
-        self.current_params = {}
+        self.sequence_done_reg = False
+        self.current_eof_reg = False
+        self.current_sof_reg = False
+        
+        # Control signals
+        self.config_done_i = False
+        self.exit_signal_i = False
+        
+        # Output signals
+        self.panel_enable_o = False
+        self.bias_enable_o = False
+        self.flush_enable_o = False
+        self.expose_enable_o = False
+        self.readout_enable_o = False
+        self.aed_enable_o = False
+        
+        # Simulation state
+        self.sim_time = 0
         self.sequence_completion_count = 0
-
+        
+        # Initialize LUT RAM
+        self.lut_ram = self._pack_lut_entries()
+        
+        # Current parameters
+        self.current_params = {}
+        
     def _pack_lut_entry(self, entry):
+        """Pack LUT entry into a single value following the module's bit packing"""
         packed_value = 0
+        
+        # Pack next_address (8 bits) at [36:29]
+        next_address = entry.get('next_address', (int(entry['address']) + 1) & 0xFF)
+        packed_value |= (next_address << 29)
+        
+        # Pack sof (1 bit) at [28]
+        packed_value |= (entry['sof'] << 28)
+        
+        # Pack eof (1 bit) at [27]
+        packed_value |= (entry['eof'] << 27)
+        
+        # Pack data_length (16 bits) at [26:11]
+        packed_value |= (entry['data_length'] << 11)
+        
+        # Pack repeat_count (8 bits) at [10:3]
+        packed_value |= (entry['repeat_count'] << 3)
+        
+        # Pack next_state (3 bits) at [2:0]
         next_state_encoding = self.state_encoding_map[entry['next_state']]
-        total_param_width = sum(field['width'] for field in self.param_fields)
-        packed_value |= (next_state_encoding << total_param_width)
-
-        bit_offset = 0
-        for field in self.param_fields:
-            field_name = field['name']
-            field_width = field['width']
-            field_value = entry[field_name]
-            packed_value |= (field_value << bit_offset)
-            bit_offset += field_width
-
+        packed_value |= next_state_encoding
+        
         return packed_value
 
     def _unpack_lut_data(self, packed_data):
+        """Unpack LUT data into a dictionary of parameters"""
         unpacked = {}
-        bit_offset = 0
-        for field in self.param_fields:
-            field_name = field['name']
-            field_width = field['width']
-            mask = (1 << field_width) - 1
-            unpacked[field_name] = (packed_data >> bit_offset) & mask
-            bit_offset += field_width
-
-        unpacked_next_state_encoding = (packed_data >> bit_offset) & ((1 << self.state_width) - 1)
-        unpacked['next_state'] = self.encoding_state_map.get(unpacked_next_state_encoding, "UNKNOWN")
-
+        
+        # Unpack next_address (8 bits) from [36:29]
+        unpacked['next_address'] = (packed_data >> 29) & 0xFF
+        
+        # Unpack sof (1 bit) from [28]
+        unpacked['sof'] = (packed_data >> 28) & 0x1
+        
+        # Unpack eof (1 bit) from [27]
+        unpacked['eof'] = (packed_data >> 27) & 0x1
+        
+        # Unpack data_length (16 bits) from [26:11]
+        unpacked['data_length'] = (packed_data >> 11) & 0xFFFF
+        
+        # Unpack repeat_count (8 bits) from [10:3]
+        unpacked['repeat_count'] = (packed_data >> 3) & 0xFF
+        
+        # Unpack next_state (3 bits) from [2:0]
+        next_state_encoding = packed_data & 0x7
+        unpacked['next_state'] = self.encoding_state_map.get(next_state_encoding, "UNKNOWN")
+        
         return unpacked
 
     def _pack_lut_entries(self):
+        """Initialize LUT RAM with packed entries"""
         ram = {}
-        for entry in self.lut_entries_raw:
-            addr = entry['address']
-            packed_val = self._pack_lut_entry(entry)
-            ram[addr] = packed_val
+        for addr, entry in self.lut_entries.items():
+            ram[addr] = self._pack_lut_entry(entry)
         return ram
 
     def _get_lut_data_at_addr(self, addr):
-        if addr in self.lut_ram:
-            packed_val = self.lut_ram[addr]
-            return self._unpack_lut_data(packed_val)
+        """Get unpacked LUT data at specified address"""
+        if addr not in self.lut_ram:
+            return None
+        return self._unpack_lut_data(self.lut_ram[addr])
 
-        logging.warning(f"Sim Time {self.sim_time}: LUT Address {addr:#04x} out of bounds or invalid. Defaulting to RST command.")
-        return {
-            'next_state': 'RST',
-            'repeat_count': 1,
-            'data_length': 1,
-            'eof': 0,
-            'sof': 0
-        }
-
-    def _simulate_internal_tasks_auto(self):
-        self.internal_task_done = False
-        self.internal_adc_ready = False
-        self.internal_sensor_stable = False
-        self.internal_aed_detected = False
-
-        current_state_name = self.encoding_state_map.get(self.current_state_reg)
-
-        if self.data_length_timer == 0:
-            if current_state_name == "PANEL_STABLE":
-                self.internal_sensor_stable = True
-            elif current_state_name in ["BACK_BIAS", "FLUSH", "EXPOSE_TIME", "READOUT", "IDLE"]:
-                self.internal_task_done = True
-                if current_state_name == "READOUT":
-                    self.internal_adc_ready = True
-            elif current_state_name == "AED_DETECT":
-                self.internal_aed_detected = True
+    def _update_output_signals(self):
+        """Update output signals based on current state"""
+        self.panel_enable_o = (self.current_state_reg == self.state_encoding_map['PANEL_STABLE'])
+        self.bias_enable_o = (self.current_state_reg == self.state_encoding_map['BACK_BIAS'])
+        self.flush_enable_o = (self.current_state_reg == self.state_encoding_map['FLUSH'])
+        self.expose_enable_o = (self.current_state_reg == self.state_encoding_map['EXPOSE_TIME'])
+        self.readout_enable_o = (self.current_state_reg == self.state_encoding_map['READOUT'])
+        self.aed_enable_o = (self.current_state_reg == self.state_encoding_map['AED_DETECT'])
 
     def step(self):
+        """Execute one simulation step"""
         self.sim_time += 1
-
-        prev_current_state_reg = self.current_state_reg
-        prev_lut_addr_reg = self.lut_addr_reg
-        prev_idle_type = ""
-        if self.current_state_reg == self.state_encoding_map['IDLE']:
-            prev_params = self._get_lut_data_at_addr(self.lut_addr_reg)
-            prev_idle_type = "Programmed IDLE" if prev_params.get('next_state') == 'IDLE' else "Transition IDLE"
-
-        next_state_reg = self.current_state_reg
-        next_lut_addr_reg = self.lut_addr_reg
-
+        
+        # Store previous state for logging
+        prev_state = self.current_state_reg
+        prev_addr = self.lut_addr_reg
+        
+        # Get current LUT data
         self.current_params = self._get_lut_data_at_addr(self.lut_addr_reg)
-
-        current_eof = self.current_params.get('eof', 0)
-        current_command_repeat_val = self.current_params.get('repeat_count', 1)
-
-        self._simulate_internal_tasks_auto()
-
+        if not self.current_params:
+            logging.error(f"Invalid LUT address: {self.lut_addr_reg}")
+            return
+            
+        # State machine logic
         if self.current_state_reg == self.state_encoding_map['RST']:
-            next_lut_addr_reg = 0x00
-            next_command_lut_data = self._get_lut_data_at_addr(next_lut_addr_reg)
-            next_state_reg = self.state_encoding_map[next_command_lut_data['next_state']]
-            self.active_repeat_count = next_command_lut_data.get('repeat_count', 1)
-            self.data_length_timer = next_command_lut_data.get('data_length', 1)
-            if self.active_repeat_count > 0:
-                self.active_repeat_count -= 1
-
+            if not self.config_done_i:
+                self.current_state_reg = self.state_encoding_map['RST']
+            elif self.data_length_timer == 0:
+                self.current_state_reg = self.state_encoding_map['IDLE']
+                self.lut_addr_reg = 0  # Start from first command
+                self.current_sof_reg = True
+                
         elif self.current_state_reg == self.state_encoding_map['IDLE']:
-            command_at_current_addr_from_idle = self._get_lut_data_at_addr(self.lut_addr_reg)
-            is_programmed_idle_in_lut = (command_at_current_addr_from_idle['next_state'] == 'IDLE')
-
-            if is_programmed_idle_in_lut:
-                if self.data_length_timer > 0:
-                    self.data_length_timer -= 1
-                if self.data_length_timer == 0:
-                    if self.active_repeat_count > 0:
-                        self.active_repeat_count -= 1
-                        self.data_length_timer = command_at_current_addr_from_idle.get('data_length', 1)
-                    else:
-                        if command_at_current_addr_from_idle.get('eof', 0) == 1:
-                            next_lut_addr_reg = 0x00
-                        else:
-                            next_lut_addr_reg = self.lut_addr_reg + 1
-                        next_command_lut_data = self._get_lut_data_at_addr(next_lut_addr_reg)
-                        next_state_reg = self.state_encoding_map[next_command_lut_data['next_state']]
-                        self.active_repeat_count = next_command_lut_data.get('repeat_count', 1)
-                        self.data_length_timer = next_command_lut_data.get('data_length', 1)
-                        if self.active_repeat_count > 0:
-                            self.active_repeat_count -= 1
-                else:
-                    next_state_reg = self.state_encoding_map['IDLE']
-                    next_lut_addr_reg = self.lut_addr_reg
-
+            if self.exit_signal_i:
+                self.next_addr_reg = (self.lut_addr_reg + 1) & 0xFF
+                self.sequence_done_reg = True
+                self.current_state_reg = self.state_encoding_map['RST']
             else:
-                if self.active_repeat_count > 0:
-                    next_lut_addr_reg = self.lut_addr_reg
-                    next_command_lut_data = self._get_lut_data_at_addr(next_lut_addr_reg)
-                    next_state_reg = self.state_encoding_map[next_command_lut_data['next_state']]
-                    self.data_length_timer = next_command_lut_data.get('data_length', 1)
-                    self.active_repeat_count -= 1
-
-                elif current_command_repeat_val == 0 and self.exit_signal:
-                    next_lut_addr_reg = self.lut_addr_reg + 1
-                    next_command_lut_data = self._get_lut_data_at_addr(next_lut_addr_reg)
-                    next_state_reg = self.state_encoding_map[next_command_lut_data['next_state']]
-                    self.active_repeat_count = next_command_lut_data.get('repeat_count', 1)
-                    self.data_length_timer = next_command_lut_data.get('data_length', 1)
-                    self.exit_signal = False
-                    if self.active_repeat_count > 0:
-                        self.active_repeat_count -= 1
-
-                elif current_command_repeat_val == 0:
-                    next_lut_addr_reg = self.lut_addr_reg
-                    next_command_lut_data = self._get_lut_data_at_addr(next_lut_addr_reg)
-                    next_state_reg = self.state_encoding_map[next_command_lut_data['next_state']]
-                    self.data_length_timer = next_command_lut_data.get('data_length', 1)
-
-                elif current_eof == 1:
-                    self.sequence_completion_count += 1
-                    next_lut_addr_reg = 0x00
-                    first_lut_data = self._get_lut_data_at_addr(next_lut_addr_reg)
-                    next_state_reg = self.state_encoding_map[first_lut_data['next_state']]
-                    self.active_repeat_count = first_lut_data.get('repeat_count', 1)
-                    self.data_length_timer = first_lut_data.get('data_length', 1)
-                    if self.active_repeat_count > 0:
-                        self.active_repeat_count -= 1
-
-                else:
-                    next_lut_addr_reg = self.lut_addr_reg + 1
-                    next_command_lut_data = self._get_lut_data_at_addr(next_lut_addr_reg)
-                    next_state_reg = self.state_encoding_map[next_command_lut_data['next_state']]
-                    self.active_repeat_count = next_command_lut_data.get('repeat_count', 1)
-                    self.data_length_timer = next_command_lut_data.get('data_length', 1)
-                    if self.active_repeat_count > 0:
-                        self.active_repeat_count -= 1
-
-        else:
+                # Get next command parameters
+                next_params = self._get_lut_data_at_addr(self.lut_addr_reg)
+                if next_params:
+                    self.current_state_reg = self.state_encoding_map[next_params['next_state']]
+                    self.active_repeat_count = next_params['repeat_count']
+                    self.data_length_reg = next_params['data_length']
+                    self.data_length_timer = next_params['data_length']
+                    self.current_eof_reg = next_params['eof']
+                    self.current_sof_reg = next_params['sof']
+                    self.next_addr_reg = next_params['next_address']
+                    self.lut_addr_reg = self.next_addr_reg
+                    
+        else:  # Command states (PANEL_STABLE, BACK_BIAS, etc.)
             if self.data_length_timer > 0:
                 self.data_length_timer -= 1
-
-            is_task_done = False
-            current_state_name = self.encoding_state_map.get(self.current_state_reg)
-
+                
             if self.data_length_timer == 0:
-                if current_state_name == "PANEL_STABLE" and self.internal_sensor_stable:
-                    is_task_done = True
-                elif current_state_name == "BACK_BIAS" and self.internal_task_done:
-                    is_task_done = True
-                elif current_state_name == "FLUSH" and self.internal_task_done:
-                    is_task_done = True
-                elif current_state_name == "EXPOSE_TIME" and self.internal_task_done:
-                    is_task_done = True
-                elif current_state_name == "READOUT" and self.internal_task_done and self.internal_adc_ready:
-                    is_task_done = True
-                elif current_state_name == "IDLE" and self.internal_task_done:
-                    is_task_done = True
-                elif current_state_name == "AED_DETECT" and self.internal_aed_detected:
-                    is_task_done = True
-
-            if is_task_done:
-                next_state_reg = self.state_encoding_map['IDLE']
-            else:
-                next_state_reg = self.current_state_reg
-
-        self.current_state_reg = next_state_reg
-        self.lut_addr_reg = next_lut_addr_reg
-
-        current_info = self.get_display_info()
-        should_print = False
-
-        if self.sim_time == 1:
-            should_print = True
-        elif current_info['state'] != self.encoding_state_map.get(prev_current_state_reg, "UNKNOWN"):
-            should_print = True
-        elif current_info['current_addr'] != prev_lut_addr_reg and (self.encoding_state_map.get(prev_current_state_reg) != 'IDLE' or current_info['state'] != 'IDLE'):
-            should_print = True
-        elif current_info['state'] == 'IDLE' and self.encoding_state_map.get(prev_current_state_reg, "UNKNOWN") != 'IDLE':
-            should_print = True
-        elif current_info['state'] == 'IDLE' and current_info['current_addr'] != prev_lut_addr_reg:
-            should_print = True
-        elif current_info['state'] == 'IDLE' and self.encoding_state_map.get(prev_current_state_reg) == 'IDLE' and current_info['idle_type'] != prev_idle_type:
-            should_print = True
-        elif self.encoding_state_map.get(prev_current_state_reg) == 'IDLE' and current_info['state'] == 'IDLE' and (self.data_length_timer != self.get_display_info()['timer_A'] or self.active_repeat_count != self.get_display_info()['active_repeat']):
-            should_print = True
-
-        if should_print:
-            self.print_line(current_info)
+                if self.active_repeat_count > 1:
+                    self.active_repeat_count -= 1
+                    self.data_length_timer = self.data_length_reg
+                else:
+                    self.current_state_reg = self.state_encoding_map['IDLE']
+                    if self.current_eof_reg:
+                        self.lut_addr_reg = 0  # Loop back to start
+                        self.sequence_completion_count += 1
+        
+        # Update output signals
+        self._update_output_signals()
+        
+        # Log state transition if changed
+        if prev_state != self.current_state_reg or prev_addr != self.lut_addr_reg:
+            logging.info(f"Time {self.sim_time}: State {self.encoding_state_map[prev_state]} -> {self.encoding_state_map[self.current_state_reg]}, "
+                        f"Addr {prev_addr:02X} -> {self.lut_addr_reg:02X}, "
+                        f"Timer {self.data_length_timer}, Repeat {self.active_repeat_count}")
 
     def get_display_info(self):
-        current_state_name = self.encoding_state_map.get(self.current_state_reg, "UNKNOWN")
-
-        display_current_addr = ""
-        display_next_addr = ""
-        display_repeat_L = ""
-        display_active_repeat = ""
-        display_length_L = ""
-        display_timer_A = ""
-        display_eof = ""
-        display_sof = ""
-        display_idle_type = ""
-
-        if self.current_state_reg == self.state_encoding_map['RST']:
-            display_current_addr = 0x00
-            display_next_addr = 0x00
-
-        elif self.current_state_reg == self.state_encoding_map['IDLE']:
-            current_lut_params = self._get_lut_data_at_addr(self.lut_addr_reg)
-            is_programmed_idle_in_lut = (current_lut_params.get('next_state') == 'IDLE')
-
-            if is_programmed_idle_in_lut:
-                display_idle_type = "Programmed IDLE"
-                display_current_addr = self.lut_addr_reg
-                if self.data_length_timer > 0 or self.active_repeat_count > 0:
-                    display_next_addr = self.lut_addr_reg
-                elif current_lut_params.get('eof', 0) == 1:
-                    display_next_addr = 0x00
-                else:
-                    display_next_addr = self.lut_addr_reg + 1
-
-                display_repeat_L = current_lut_params.get('repeat_count', 1)
-                display_length_L = current_lut_params.get('data_length', 1)
-                display_eof = current_lut_params.get('eof', 0)
-                display_sof = current_lut_params.get('sof', 0)
-
-            else:
-                display_idle_type = "Transition IDLE"
-                display_current_addr = ""
-                display_next_addr = ""
-            display_active_repeat = self.active_repeat_count
-            display_timer_A = self.data_length_timer
-
-        else:
-            display_current_addr = self.lut_addr_reg
-            current_command_lut_data = self._get_lut_data_at_addr(self.lut_addr_reg)
-            display_repeat_L = current_command_lut_data.get('repeat_count', 1)
-            display_length_L = current_command_lut_data.get('data_length', 1)
-            display_eof = current_command_lut_data.get('eof', 0)
-            display_sof = current_command_lut_data.get('sof', 0)
-            display_active_repeat = self.active_repeat_count
-            display_timer_A = self.data_length_timer
-            if display_active_repeat == 0:
-                if display_eof == 1:
-                    display_next_addr = 0x00
-                elif display_repeat_L == 0 and self.exit_signal:
-                    display_next_addr = self.lut_addr_reg + 1
-                elif display_repeat_L == 0:
-                    display_next_addr = self.lut_addr_reg
-                else:
-                    display_next_addr = self.lut_addr_reg + 1
-            else:
-                display_next_addr = self.lut_addr_reg
-
+        """Get current state information for display"""
         return {
             'time': self.sim_time,
-            'state': current_state_name,
-            'current_addr': display_current_addr,
-            'next_addr': display_next_addr,
-            'repeat_L': display_repeat_L,
-            'active_repeat': display_active_repeat,
-            'length_L': display_length_L,
-            'timer_A': display_timer_A,
-            'eof': display_eof,
-            'sof': display_sof,
-            'idle_type': display_idle_type
+            'state': self.encoding_state_map[self.current_state_reg],
+            'addr': f"{self.lut_addr_reg:02X}",
+            'timer': self.data_length_timer,
+            'repeat': self.active_repeat_count,
+            'eof': self.current_eof_reg,
+            'sof': self.current_sof_reg,
+            'sequence_done': self.sequence_done_reg,
+            'sequence_count': self.sequence_completion_count
         }
 
     def print_header(self):
-        print(f"{'Time':<4} | {'State':<14} | {'Addr':<4} | {'NextAddr':<8} | {'Repeat(L)':<9} | {'Repeat(A)':<11} | {'Length(L)':<9} | {'Timer(A)':<9} | {'EOF':<3} | {'SOF':<3} | {'Type':<15}")
-        print("-" * 135)
+        """Print simulation header"""
+        print("\nTime | State        | Addr | Timer | Repeat | EOF | SOF | Done | Count")
+        print("-----|-------------|------|-------|--------|-----|-----|------|------")
 
     def print_line(self, info):
-        formatted_current_addr = f"{info['current_addr']:#04x}" if isinstance(info['current_addr'], int) else str(info['current_addr'])
-        formatted_next_addr = f"{info['next_addr']:#08x}" if isinstance(info['next_addr'], int) else str(info['next_addr'])
-        idle_type_display = info['idle_type'] if info['state'] == 'IDLE' else ""
-        print(f"{info['time']:<4} | {info['state']:<14} | {formatted_current_addr:<4} | {formatted_next_addr:<8} | {str(info['repeat_L']):<9} | {str(info['active_repeat']):<11} | {str(info['length_L']):<9} | {str(info['timer_A']):<9} | {str(info['eof']):<3} | {str(info['sof']):<3} | {idle_type_display:<15}")
+        """Print current state information"""
+        print(f"{info['time']:4d} | {info['state']:12s} | {info['addr']:4s} | "
+              f"{info['timer']:5d} | {info['repeat']:6d} | {info['eof']:3d} | "
+              f"{info['sof']:3d} | {info['sequence_done']:4d} | {info['sequence_count']:5d}")
 
     def generate_report(self):
-        report = []
-        report.append("\n--- Simulation Report ---")
-        report.append(f"FSM Name: {self.fsm_name}")
-        report.append(f"Total Simulation Time: {self.sim_time} cycles")
-        report.append(f"Number of Full Sequence Completions (EOF detected and looped to 0x00): {self.sequence_completion_count}")
-        report.append("\nNo warnings reported during simulation.")
-        report.append("\n--- Final State ---")
-        report.append(f"Final State: {self.encoding_state_map.get(self.current_state_reg, 'UNKNOWN')}")
-        report.append(f"Final LUT Address: {self.lut_addr_reg:#04x}")
-        report.append(f"Final Active Repeat Count: {self.active_repeat_count}")
-        report.append(f"Final Data Length Timer: {self.data_length_timer}")
-        report.append("-------------------------")
-        return "\n".join(report)
+        """Generate simulation report"""
+        return f"""
+Simulation Report:
+-----------------
+Total Simulation Time: {self.sim_time} cycles
+Sequence Completions: {self.sequence_completion_count}
+Final State: {self.encoding_state_map[self.current_state_reg]}
+Final Address: 0x{self.lut_addr_reg:02X}
+Sequence Done: {self.sequence_done_reg}
+"""
 
 def run_simulation(fsm_config_path, lut_ram_config_path, simulation_duration=5000):
+    """Run FSM simulation"""
     fsm = SequencerFSM(fsm_config_path, lut_ram_config_path)
-    print(f"\n--- Starting FSM Simulation for {fsm.fsm_name} ---")
-    print("Initial State: RST.")
+    print(f"\n--- Starting FSM Simulation ---")
+    print("Initial State: RST")
     print("------------------------------------------------------------------")
     fsm.print_header()
     fsm.print_line(fsm.get_display_info())
-    for _ in range(1, simulation_duration + 1):
+    
+    # Set config_done after a few cycles
+    for _ in range(5):
         fsm.step()
-        if fsm.sim_time == simulation_duration:
+    fsm.config_done_i = True
+    
+    # Run main simulation
+    for _ in range(simulation_duration):
+        fsm.step()
+        if fsm.sim_time % 100 == 0:  # Print every 100 cycles
             fsm.print_line(fsm.get_display_info())
-    print(f"\n--- Simulation Output End ---")
+    
+    # Print final state
+    fsm.print_line(fsm.get_display_info())
+    print(f"\n--- Simulation Complete ---")
     print(fsm.generate_report())
 
 if __name__ == "__main__":
