@@ -58,6 +58,8 @@ module sequencer_fsm (
     output logic                   expose_enable_o,            // Expose time state enable
     output logic                   readout_enable_o,           // Readout state enable
     output logic                   aed_enable_o,               // AED detect state enable
+    output logic                   reserved1_o,          // Reserved state enable
+    output logic                   reserved2_o,         // Reserved state enable
 
     // Current Command Parameters
     output logic [31:0]            current_repeat_count_o,     // Current repeat count
@@ -152,7 +154,10 @@ module sequencer_fsm (
     assign expose_enable_o  = (current_state_reg == EXPOSE_TIME)    ? 1'b1 : 1'b0;
     assign readout_enable_o = (current_state_reg == READOUT)        ? 1'b1 : 1'b0;
     assign aed_enable_o     = (current_state_reg == AED_DETECT)     ? 1'b1 : 1'b0;
-
+    assign reserved1_o      = read_reservd[0];
+    assign reserved2_o      = read_reservd[1];
+    
+    // FSM Reset Logic
     assign fsm_rst = (reset_i || (s_config_done_dly == 2'b01))  ? 1'b1 : 1'b0;
 
 

@@ -61,6 +61,9 @@ module sequencer_fsm_tb();
     wire  logic             expose_enable_o;
     wire  logic             readout_enable_o;
     wire  logic             aed_enable_o;
+    logic                  reserved1_o;
+    logic                  reserved2_o;
+
 
     // Current Command Parameters
     wire  [15:0]            current_repeat_count_o;
@@ -104,6 +107,8 @@ module sequencer_fsm_tb();
         .expose_enable_o        (expose_enable_o),
         .readout_enable_o       (readout_enable_o),
         .aed_enable_o           (aed_enable_o),
+        .reserved1_o            (reserved1_o),
+        .reserved2_o            (reserved2_o),
         .current_repeat_count_o (current_repeat_count_o),
         .current_data_length_o  (current_data_length_o),
         .current_eof_o          (current_eof_o),
@@ -117,6 +122,8 @@ module sequencer_fsm_tb();
     // Main test sequence
     initial begin
         // Initialize signals
+        string msg;
+
         lut_addr = 8'd0;
         lut_wr_data = 48'd0;
         clk = 1'b0;
@@ -234,13 +241,89 @@ module sequencer_fsm_tb();
         lut_wr_data = pack_lut_entry(  2'd3,  IDLE,             16'd255,   16'd255, 1'b1,   1'b1,   8'd15); // 15
         lut_addr = 8'hC0 + 8'd15;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
 
-        // AED mode entries (0x80 - 0x9F)
+        // AED 0 mode entries (0x80 - 0x9F)
         @(posedge clk);
-        lut_wr_data = pack_lut_entry(  2'd3,  EXPOSE_TIME,      16'd3,      16'd100, 1'b1,   1'b0,   8'd13); // 12
+        lut_wr_data = pack_lut_entry(  2'd2,  EXPOSE_TIME,      16'd3,      16'd100, 1'b1,   1'b0,   8'd13); // 12
         lut_addr = 8'h80 + 8'd12;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
 
-        lut_wr_data = pack_lut_entry(  2'd3,  READOUT,          16'd0,      16'd80, 1'b0,   1'b1,   8'd14); // 12
+        lut_wr_data = pack_lut_entry(  2'd1,  READOUT,          16'd0,      16'd80, 1'b0,   1'b0,   8'd14); // 13
         lut_addr = 8'h80 + 8'd13;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        // Normal 0 mode entries (0x00 - 0x1F)
+        @(posedge clk);
+        lut_wr_data = pack_lut_entry(  2'd2,  EXPOSE_TIME,      16'd3,      16'd100, 1'b1,   1'b0,   8'd12); // 11
+        lut_addr = 8'h00 + 8'd11;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd1,  READOUT,          16'd0,      16'd80, 1'b0,   1'b0,   8'd13); // 12
+        lut_addr = 8'h00 + 8'd12;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        // Normal 1 mode entries (0x20 - 0x3F)
+        @(posedge clk);
+        lut_wr_data = pack_lut_entry(  2'd2,  EXPOSE_TIME,      16'd3,      16'd100, 1'b1,   1'b0,   8'd12); // 11
+        lut_addr = 8'h20 + 8'd11;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd1,  READOUT,          16'd0,      16'd80, 1'b0,   1'b0,   8'd13); // 12
+        lut_addr = 8'h20 + 8'd12;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd3,  READOUT,          16'd0,      16'd80, 1'b0,   1'b0,   8'd14); // 13
+        lut_addr = 8'h20 + 8'd13;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd3,  READOUT,          16'd0,      16'd80, 1'b0,   1'b0,   8'd15); // 14
+        lut_addr = 8'h20 + 8'd14;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        // Normal 2 mode entries (0x40 - 0x5F)
+        @(posedge clk);
+        lut_wr_data = pack_lut_entry(  2'd2,  EXPOSE_TIME,      16'd3,      16'd100, 1'b1,   1'b0,   8'd11); // 10
+        lut_addr = 8'h40 + 8'd10;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd1,  READOUT,          16'd0,      16'd80, 1'b0,   1'b1,   8'd12); // 11
+        lut_addr = 8'h40 + 8'd11;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd3,  EXPOSE_TIME,      16'd3,      16'd100, 1'b1,   1'b0,   8'd14); // 13
+        lut_addr = 8'h40 + 8'd13;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd3,  READOUT,          16'd0,      16'd80, 1'b0,   1'b0,   8'd15); // 14
+        lut_addr = 8'h40 + 8'd14;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        // Normal 3 mode entries (0x60 - 0x7F)
+        @(posedge clk);
+        lut_wr_data = pack_lut_entry(  2'd2,  EXPOSE_TIME,      16'd3,      16'd100, 1'b1,   1'b0,   8'd11); // 10
+        lut_addr = 8'h60 + 8'd10;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd1,  READOUT,          16'd0,      16'd80, 1'b0,   1'b1,   8'd12); // 11
+        lut_addr = 8'h60 + 8'd11;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd3,  EXPOSE_TIME,      16'd3,      16'd100, 1'b1,   1'b0,   8'd14); // 13
+        lut_addr = 8'h60 + 8'd13;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd3,  READOUT,          16'd0,      16'd80, 1'b0,   1'b0,   8'd15); // 14
+        lut_addr = 8'h60 + 8'd14;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd3,  READOUT,          16'd0,      16'd80, 1'b0,   1'b0,   8'd16); // 15
+        lut_addr = 8'h60 + 8'd15;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd3,  READOUT,          16'd0,      16'd80, 1'b0,   1'b0,   8'd17); // 16
+        lut_addr = 8'h60 + 8'd16;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd3,  READOUT,          16'd0,      16'd80, 1'b0,   1'b0,   8'd18); // 17
+        lut_addr = 8'h60 + 8'd17;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        // AED 2 mode entries (0xA0 - 0xBF)
+        @(posedge clk);
+        lut_wr_data = pack_lut_entry(  2'd2,  EXPOSE_TIME,      16'd3,      16'd100, 1'b1,   1'b0,   8'd13); // 12
+        lut_addr = 8'hA0 + 8'd12;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd1,  READOUT,          16'd0,      16'd80, 1'b0,   1'b0,   8'd14); // 13
+        lut_addr = 8'hA0 + 8'd13;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd3,  READOUT,          16'd0,      16'd80, 1'b0,   1'b0,   8'd15); // 14
+        lut_addr = 8'hA0 + 8'd14;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd3,  READOUT,          16'd0,      16'd80, 1'b0,   1'b0,   8'd16); // 15
+        lut_addr = 8'hA0 + 8'd15;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
+
+        lut_wr_data = pack_lut_entry(  2'd3,  READOUT,          16'd0,      16'd80, 1'b0,   1'b0,   8'd17); // 16
+        lut_addr = 8'hA0 + 8'd16;        lut_write(lut_addr, lut_wr_data); save_lut_entry_to_mem(lut_wr_data);
 
 
         repeat(10) @(posedge clk);
@@ -250,8 +333,16 @@ module sequencer_fsm_tb();
         wait (sequence_done_o == 1'b0);
         #10000;
 
-        acq_mode_i = 3'd6; // Wakeup , Power on mode
+    // ===============================================================================================
+    // Simulation mode test
+    // ===============================================================================================
+
+        $display("%0t\ Starting Simulation mode test" , $time);
+
+        acq_mode_i = 3'd6; // Simulation mode
         #100;
+        $display("%0t\ Acqisition mode : %0d" , $time, acq_mode_i);
+
         cmd_reset();
         #100;
 
@@ -271,83 +362,54 @@ module sequencer_fsm_tb();
         #20000;
 
 
-        exit_signal_i = 1'b1;
-        repeat(2) @(posedge clk);
-        wait (sequence_done_o == 1'b1);
-        $display("Sequence completed successfully. 1 ");
-        repeat(2) @(posedge clk);
-        exit_signal_i = 1'b0;
-        #100;
+        msg = "Simulation 6 , test case 1";
+        exit_signal(msg);
 
         expose_size_i = 32'd5;
-        #100;
-        // Test exit signal handling
-        wait (sequence_done_o == 1'b0);
-        #100;
-        exit_signal_i = 1'b1;
-        repeat(2) @(posedge clk);
-        wait (sequence_done_o == 1'b1);
-        $display("Sequence completed successfully. 2 ");
-        repeat(2) @(posedge clk);
-        exit_signal_i = 1'b0;
-        #100;
+        #1000;
+        
+        msg = "Simulation 6 , test case 2";
+        exit_signal(msg);
 
-        // Test second exit signal
         #25000;
         expose_size_i = 32'd10;
-        #100;
-        wait (sequence_done_o == 1'b0);
-        // Wait for sequence execution
-        repeat(400) @(posedge clk);
-        exit_signal_i = 1'b1;
-        repeat(2) @(posedge clk);
-        wait (sequence_done_o == 1'b1);
-        $display("Sequence completed successfully. 3 ");
-        repeat(2) @(posedge clk);
-        exit_signal_i = 1'b0;
-        #100;
+        #1000;
+
+        msg = "Simulation 6 , test case 3";
+        exit_signal(msg);
+
 
         wait (sequence_done_o == 1'b0);
         #100;
         expose_size_i = 32'd1;
-        #100;
+        #1000;
         
         #30000;
-        wait (sequence_done_o == 1'b0);
-        #100;
-        exit_signal_i = 1'b1;
-        repeat(2) @(posedge clk);
-        wait (sequence_done_o == 1'b1);
-        $display("Sequence completed successfully. 4 ");
-        repeat(2) @(posedge clk);
-        exit_signal_i = 1'b0;
-        #100;
-        
+        msg = "Simulation 6 , test case 4";
+        exit_signal(msg);
+
         wait (sequence_done_o == 1'b0);
        // Continue monitoring
         #25000;
 
-        wait (sequence_done_o == 1'b0);
-        #100;
-        exit_signal_i = 1'b1;
-        repeat(2) @(posedge clk);
-        wait (sequence_done_o == 1'b1);
-        $display("Sequence completed successfully. end ");
-        repeat(2) @(posedge clk);
-        exit_signal_i = 1'b0;
-        #100;
-        
+        msg = "Simulation 6 , test case 5";
+        exit_signal(msg);
+
         wait (sequence_done_o == 1'b0);
        // Continue monitoring
         #25000;
 
-        acq_mode_i = 3'd4; // AED mode
+    // ===============================================================================================
+    // AED mode simulation test
+    // ===============================================================================================
+        acq_mode_i = 3'd4; // AED 0 mode
         #100;
         cmd_reset();
         #100;
 
         wait (sequence_done_o == 1'b0);
-       // Continue monitoring
+       
+        // Continue monitoring
         #25000;
 
         repeat(10) @(posedge clk);
@@ -366,51 +428,121 @@ module sequencer_fsm_tb();
        // Continue monitoring
         #25000;
 
-        wait (sequence_done_o == 1'b0);
-        #100;
-        exit_signal_i = 1'b1;
-        repeat(2) @(posedge clk);
-        wait (sequence_done_o == 1'b1);
-        $display("Sequence completed successfully. Mode change AED 1");
-        repeat(2) @(posedge clk);
-        exit_signal_i = 1'b0;
-        #100;
+        msg = "AED 4 , test case 1";
+        exit_signal(msg);
 
         wait (sequence_done_o == 1'b0);
        // Continue monitoring
         #5000;
 
-        wait (sequence_done_o == 1'b0);
-        #100;
-        exit_signal_i = 1'b1;
-        repeat(2) @(posedge clk);
-        wait (sequence_done_o == 1'b1);
-        $display("Sequence completed successfully. Mode change AED 2");
-        repeat(2) @(posedge clk);
-        exit_signal_i = 1'b0;
-        #100;
+        msg = "AED 4 , test case 2";
+        exit_signal(msg);
 
         #270000;
-        wait (sequence_done_o == 1'b0);
-        #100;
-        exit_signal_i = 1'b1;
-        repeat(2) @(posedge clk);
-        wait (sequence_done_o == 1'b1);
-        $display("Sequence completed successfully. Mode change AED 3");
-        repeat(2) @(posedge clk);
-        exit_signal_i = 1'b0;
-        #100;
+        msg = "AED 4 , test case 3";
+        exit_signal(msg);
 
         #232000;
+        msg = "AED 4 , test case 4";
+        exit_signal(msg);
+
+
+    // ===============================================================================================
+    // Norral mode simulation test
+    // ===============================================================================================
+        #30000;
+        acq_mode_i = 3'd0; // Normal 0 mode
+        #100;
+        cmd_reset();
+        #100;
+
         wait (sequence_done_o == 1'b0);
+       // Continue monitoring
+        #25000;
+
+        msg = "Normal 0 , test case 1";
+        exit_signal(msg);
+
+        wait (sequence_done_o == 1'b0);
+       // Continue monitoring
+        #5000;
+
+        msg = "Normal 0 , test case 2";
+        exit_signal(msg);
+
+        #270000;
+        msg = "Normal 0 , test case 3";
+        exit_signal(msg);
+
+        #232000;
+        msg = "Normal 0 , test case 4";
+        exit_signal(msg);
+
+    // ===============================================================================================
+    // AED mode simulation test
+    // ===============================================================================================
+        acq_mode_i = 3'd5; // AED 1 mode
         #100;
-        exit_signal_i = 1'b1;
-        repeat(2) @(posedge clk);
-        wait (sequence_done_o == 1'b1);
-        $display("Sequence completed successfully. Mode change AED 4");
-        repeat(2) @(posedge clk);
-        exit_signal_i = 1'b0;
+        cmd_reset();
         #100;
+
+        wait (sequence_done_o == 1'b0);
+       // Continue monitoring
+        #85000;
+
+        msg = "AED 5 , test case 1";
+        exit_signal(msg);
+
+
+    // ===============================================================================================
+    // Norral mode simulation test
+    // ===============================================================================================
+        #90000;
+        acq_mode_i = 3'd1; // Normal 1 mode
+        #100;
+        cmd_reset();
+        #100;
+
+        wait (sequence_done_o == 1'b0);
+       // Continue monitoring
+        #65000;
+
+        msg = "Normal 1 , test case 1";
+        exit_signal(msg);
+
+    // ===============================================================================================
+    // Norral mode simulation test
+    // ===============================================================================================
+        #300000;
+        acq_mode_i = 3'd2; // Normal 2 mode
+        #100;
+        cmd_reset();
+        #100;
+
+        wait (sequence_done_o == 1'b0);
+       // Continue monitoring
+        #55000;
+
+        msg = "Normal 2 , test case 1";
+        exit_signal(msg);
+
+    // ===============================================================================================
+    // Norral mode simulation test
+    // ===============================================================================================
+        #150000;
+        acq_mode_i = 3'd3; // Normal 3 mode
+        #100;
+        cmd_reset();
+        #100;
+
+        wait (sequence_done_o == 1'b0);
+       // Continue monitoring
+        #25000;
+
+        msg = "Normal 3 , test case 1";
+        exit_signal(msg);
+
+        // ===============================================================================================
 
         #200000;
         repeat(50000) @(posedge clk);
@@ -426,6 +558,21 @@ module sequencer_fsm_tb();
             reset_i = 1'b0;
             repeat(20) @(posedge clk);
             #220;
+            $display("%0t\ Command reset processed \n", $time);
+        end
+    endtask
+
+    task automatic exit_signal(input string msg);
+        begin
+            wait (sequence_done_o == 1'b0);
+            #100;
+            exit_signal_i = 1'b1;
+            repeat(4) @(posedge clk);
+            wait (sequence_done_o == 1'b1);
+            $display("%0t\ Exit signal processed : %s", $time, msg);
+            repeat(4) @(posedge clk);
+            exit_signal_i = 1'b0;
+            #100;        
         end
     endtask
 
@@ -444,6 +591,7 @@ module sequencer_fsm_tb();
             lut_wen_i        = 1'b0;
             // lut_write_data_i = 48'd0;
             repeat(10) @(posedge clk);
+            $display("LUT Write: Addr=%0d, Data=%h \n", addr, data);
         end
     endtask
 
@@ -461,6 +609,7 @@ module sequencer_fsm_tb();
             repeat(10) @(posedge clk);
             lut_rden_i = 1'b0;
             repeat(10) @(posedge clk);
+            $display("LUT Read: Addr=%0d, Data=%h \n", addr, data);
         end
     endtask
 
@@ -477,13 +626,15 @@ module sequencer_fsm_tb();
         input logic [7:0] next_address_in
     );
         pack_lut_entry = 
-                        (reservd_in      << 47) |
+                        (reservd_in      << 46) |
                         (sof_in          << 45) |
                         (eof_in          << 44) |
                         (next_state_in   << 40) |
                         (next_address_in << 32) |
                         (repeat_count_in << 16) |
                         (data_length_in  << 0);
+        $display("Packed LUT Entry: %h", pack_lut_entry);
+        return pack_lut_entry;
 
     endfunction
 
